@@ -314,7 +314,7 @@ final class Radio_Metadata_WordPress_Plugin {
 			<form method="post" action="options.php">
 				<?php settings_fields( 'radio_metadata_wp_settings_group' ); ?>
 				<h2><?php esc_html_e( 'Station connections', 'radio-metadata' ); ?></h2>
-				<p><?php esc_html_e( 'Each station has its own identifier and secret key. Leave an existing key blank to keep it unchanged. Add another row for additional stations; mark Remove to delete a connection.', 'radio-metadata' ); ?></p>
+				<p><?php esc_html_e( 'Each station has its own identifier and secret key. Copy each displayed key into its matching sender profile. Replace a key here to rotate it. Add another row for additional stations; mark Remove to delete a connection.', 'radio-metadata' ); ?></p>
 				<table class="widefat striped" style="max-width:1100px">
 					<thead><tr><th><?php esc_html_e( 'Station name', 'radio-metadata' ); ?></th><th><?php esc_html_e( 'Station identifier', 'radio-metadata' ); ?></th><th><?php esc_html_e( 'Station key', 'radio-metadata' ); ?></th><th><?php esc_html_e( 'Remove', 'radio-metadata' ); ?></th></tr></thead>
 					<tbody>
@@ -322,7 +322,7 @@ final class Radio_Metadata_WordPress_Plugin {
 						<tr>
 							<td><input class="regular-text" name="<?php echo esc_attr( $option ); ?>[stations][<?php echo esc_attr( $index ); ?>][name]" type="text" value="<?php echo esc_attr( $station['name'] ); ?>" /></td>
 							<td><input class="regular-text code" name="<?php echo esc_attr( $option ); ?>[stations][<?php echo esc_attr( $index ); ?>][slug]" type="text" value="<?php echo esc_attr( $station['slug'] ); ?>" /></td>
-							<td><input class="large-text code" name="<?php echo esc_attr( $option ); ?>[stations][<?php echo esc_attr( $index ); ?>][key]" type="password" value="" autocomplete="new-password" placeholder="<?php esc_attr_e( 'Saved key — leave blank to keep', 'radio-metadata' ); ?>" /></td>
+							<td><input class="large-text code" name="<?php echo esc_attr( $option ); ?>[stations][<?php echo esc_attr( $index ); ?>][key]" type="text" value="<?php echo esc_attr( $station['key'] ); ?>" autocomplete="off" /></td>
 							<td><label><input type="checkbox" name="<?php echo esc_attr( $option ); ?>[stations][<?php echo esc_attr( $index ); ?>][remove]" value="1" /> <?php esc_html_e( 'Remove', 'radio-metadata' ); ?></label></td>
 						</tr>
 					<?php endforeach; ?>
