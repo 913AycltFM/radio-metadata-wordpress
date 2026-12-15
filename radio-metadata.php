@@ -137,7 +137,7 @@ final class Radio_Metadata_WordPress_Plugin {
 		$seen = array();
 		$submitted = isset( $input['stations'] ) && is_array( $input['stations'] ) ? $input['stations'] : array();
 		foreach ( $submitted as $row ) {
-			if ( ! is_array( $row ) ) {
+			if ( ! is_array( $row ) || ! empty( $row['remove'] ) ) {
 				continue;
 			}
 			$slug = isset( $row['slug'] ) ? sanitize_title( $row['slug'] ) : '';
