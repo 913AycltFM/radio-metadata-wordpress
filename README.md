@@ -3,14 +3,14 @@
 **Radio Metadata** is a WordPress plugin by 91.3 Ayclt FM. It receives now-playing updates from the Radio Metadata application and makes the current track available through WordPress shortcodes.
 
 Repository: https://github.com/913AycltFM/radio-metadata-wordpress  
-Plugin version: 0.2.0  
+Plugin version: 0.2.1  
 License: GPL-2.0-or-later
 
 ## Features in 0.2.0
 
 - Authenticated WordPress REST API receiver.
 - Multiple station connections, each with its own identifier and high-entropy shared key.
-- Main, HD2, HD3, and HD4 station connections are created by default.
+- No station connections are preconfigured; administrators create only the stations they need.
 - Per-station now-playing storage, so updates from one service do not overwrite another service's track.
 - Supports the form-encoded fields sent by the Radio Metadata `wordpress_plugin` output profile: `station`, `stationkey`, `title`, `artist`, `playoutid`, `duration`, and `starttime`.
 - Optional album and artwork fields for compatible senders.
@@ -30,10 +30,10 @@ License: GPL-2.0-or-later
 3. Upload the ZIP and activate **Radio Metadata**.
 4. Open **Settings → Radio Metadata**.
 5. Copy the displayed **Receiver endpoint**.
-6. Review the station names and identifiers. Main, HD2, HD3, and HD4 are preconfigured; you can add, rename, or remove station rows.
+6. Add a station name and unique identifier for each service you want to connect. No stations are created automatically.
 7. Copy each station's displayed key into the matching Radio Metadata output profile. The keys are visible only to WordPress administrators who can manage plugin settings.
 
-The plugin generates a separate random key for every station connection. To rotate a key, replace the value in that station's key field with a new high-entropy value and update the matching sender profile at the same time. Keep keys private.
+The plugin generates a separate random key when each station connection is saved. To rotate a key, replace the value in that station's key field with a new high-entropy value and update the matching sender profile at the same time. Keep keys private.
 
 ## Configure the Radio Metadata application
 
@@ -135,4 +135,4 @@ This plugin is independent of the Radio Metadata application. It does not instal
 
 ## Development status
 
-Version 0.2.0 adds multi-station receiver and shortcode support. PHP syntax is checked in GitHub Actions; validate the plugin on a staging WordPress site and send a test update from every configured station before production use.
+Version 0.2.1 removes preconfigured station entries. Version 0.2.0 introduced multi-station receiver and shortcode support. PHP syntax is checked in GitHub Actions; validate the plugin on a staging WordPress site and send a test update from every configured station before production use.
