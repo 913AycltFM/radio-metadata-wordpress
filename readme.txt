@@ -3,7 +3,7 @@ Contributors: 913aycltfm
 Tags: radio, now playing, metadata, shortcode, streaming
 Requires at least: 6.2
 Requires PHP: 7.4
-Stable tag: 0.2.0
+Stable tag: 0.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,7 +16,7 @@ Radio Metadata is a WordPress plugin by 91.3 Ayclt FM. It provides a secure REST
 Features:
 * Authenticated REST API receiver.
 * Separate station identifier and shared key for each station.
-* Main, HD2, HD3, and HD4 connections preconfigured.
+* No station connections are preconfigured; administrators add only the services they use.
 * Separate latest-track storage for every station.
 * Now-playing display shortcode with a station selector.
 * Individual artist, title, and album shortcodes.
@@ -28,7 +28,7 @@ Features:
 1. Upload the plugin ZIP through Plugins > Add New Plugin > Upload Plugin, or copy the plugin folder into /wp-content/plugins/.
 2. Activate Radio Metadata.
 3. Open Settings > Radio Metadata.
-4. Review the Main, HD2, HD3, and HD4 station identifiers and their generated keys.
+4. Add each station name and unique identifier you want to connect. A separate key is generated for each station.
 5. Configure one Radio Metadata WordPress output destination per station, using the matching station identifier and key.
 6. Add [radio_metadata_now_playing station="main"] to a page or widget. Change the station attribute to hd2, hd3, or hd4 for another service.
 
@@ -51,7 +51,7 @@ Use the Receiver endpoint displayed under Settings > Radio Metadata. The endpoin
 
 = Can I connect multiple stations? =
 
-Yes. Each station has its own identifier, key, and now-playing storage. The plugin starts with Main, HD2, HD3, and HD4. Additional stations can be added in the settings screen.
+Yes. Each station has its own identifier, key, and now-playing storage. No station connections are preconfigured. Add only the stations you want in the settings screen.
 
 = Does the plugin need a station key? =
 
@@ -62,6 +62,10 @@ Yes. The receiver rejects requests unless the station identifier and station key
 The display supports both fields when the sender supplies them. The current Radio Metadata WordPress output sends title, artist, playout ID, duration, and start time.
 
 == Changelog ==
+
+= 0.2.1 =
+* Removed preconfigured station connections; station list starts empty.
+* Existing stock Main, HD2, HD3, and HD4 entries are removed during upgrade.
 
 = 0.2.0 =
 * Added multiple station connections and independent shared keys.
