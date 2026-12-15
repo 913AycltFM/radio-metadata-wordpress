@@ -3,7 +3,7 @@
  * Plugin Name: Radio Metadata
  * Plugin URI: https://github.com/913AycltFM/radio-metadata-wordpress
  * Description: Receives secure now-playing updates from Radio Metadata and displays them on your WordPress site.
- * Version: 0.1.0
+ * Version: 0.2.0
  * Requires at least: 6.2
  * Requires PHP: 7.4
  * Author: 91.3 Ayclt FM
@@ -17,15 +17,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RADIO_METADATA_WP_VERSION', '0.1.0' );
+define( 'RADIO_METADATA_WP_VERSION', '0.2.0' );
 define( 'RADIO_METADATA_WP_OPTION', 'radio_metadata_wp_settings' );
 define( 'RADIO_METADATA_WP_TRACK_PREFIX', 'radio_metadata_wp_track_' );
+define( 'RADIO_METADATA_WP_SCHEMA_OPTION', 'radio_metadata_wp_schema' );
 
 final class Radio_Metadata_WordPress_Plugin {
-	/**
-	 * Register WordPress hooks.
-	 */
 	public static function init() {
+		add_action( 'init', array( __CLASS__, 'maybe_upgrade' ), 1 );
 		add_action( 'admin_menu', array( __CLASS__, 'add_settings_page' ) );
 		add_action( 'admin_init', array( __CLASS__, 'register_settings' ) );
 		add_action( 'rest_api_init', array( __CLASS__, 'register_rest_routes' ) );
@@ -35,44 +34,73 @@ final class Radio_Metadata_WordPress_Plugin {
 		add_shortcode( 'radio_metadata_album', array( __CLASS__, 'render_field_shortcode' ) );
 	}
 
-	/**
-	 * Default plugin settings.
-	 *
-	 * @return array
-	 */
+	private static function default_stations() {
+		$names = array(
+			'main' => 'Main — 91.3 Ayclt FM',
+			'hd2'  => '91.3 Ayclt FM HD2',
+			'hd3'  => '91.3 Ayclt FM HD3',
+			'hd4'  => '91.3 Ayclt FM HD4',
+		);
+		$stations = array();
+		foreach ( $names as $slug => $name ) {
+			$stations[] = array(
+				'slug' => $slug,
+				'name' => $name,
+				'key'  => wp_generate_password( 48, false, false ),
+			);
+		}
+		return $stations;
+	}
+
 	private static function defaults() {
 		return array(
-			'station_slug' => 'main',
-			'station_name' => 'Main Station',
-			'station_key'  => '',
+			'stations'     => self::default_stations(),
 			'show_artwork' => 1,
 		);
 	}
 
-	/**
-	 * Get saved settings merged with defaults.
-	 *
-	 * @return array
-	 */
 	private static function settings() {
 		$saved = get_option( RADIO_METADATA_WP_OPTION, array() );
-		return wp_parse_args( is_array( $saved ) ? $saved : array(), self::defaults() );
+		$saved = is_array( $saved ) ? $saved : array();
+		$stations = isset( $saved['stations'] ) && is_array( $saved['stations'] ) ? $saved['stations'] : array();
+		if ( empty( $stations ) ) {
+			$stations = self::default_stations();
+			// Preserve the original single-station configuration during migration.
+			if ( ! empty( $saved['station_slug'] ) && ! empty( $saved['station_key'] ) ) {
+				$stations[0] = array(
+					'slug' => sanitize_title( $saved['station_slug'] ),
+					'name' => ! empty( $saved['station_name'] ) ? sanitize_text_field( $saved['station_name'] ) : 'Main Station',
+					'key'  => (string) $saved['station_key'],
+				);
+			}
+		}
+		return array(
+			'stations'     => $stations,
+			'show_artwork' => isset( $saved['show_artwork'] ) ? (int) ! empty( $saved['show_artwork'] ) : 1,
+		);
 	}
 
-	/**
-	 * Create a station key on activation so the endpoint is not left unprotected.
-	 */
+	public static function maybe_upgrade() {
+		if ( (int) get_option( RADIO_METADATA_WP_SCHEMA_OPTION, 0 ) >= 2 ) {
+			return;
+		}
+		$settings = self::settings();
+		update_option( RADIO_METADATA_WP_OPTION, $settings, false );
+		update_option( RADIO_METADATA_WP_SCHEMA_OPTION, 2, false );
+	}
+
 	public static function activate() {
 		$settings = self::settings();
-		if ( empty( $settings['station_key'] ) ) {
-			$settings['station_key'] = wp_generate_password( 48, false, false );
-			update_option( RADIO_METADATA_WP_OPTION, $settings, false );
+		foreach ( $settings['stations'] as &$station ) {
+			if ( empty( $station['key'] ) ) {
+				$station['key'] = wp_generate_password( 48, false, false );
+			}
 		}
+		unset( $station );
+		update_option( RADIO_METADATA_WP_OPTION, $settings, false );
+		update_option( RADIO_METADATA_WP_SCHEMA_OPTION, 2, false );
 	}
 
-	/**
-	 * Add the settings screen.
-	 */
 	public static function add_settings_page() {
 		add_options_page(
 			__( 'Radio Metadata', 'radio-metadata' ),
@@ -83,9 +111,6 @@ final class Radio_Metadata_WordPress_Plugin {
 		);
 	}
 
-	/**
-	 * Register and sanitize settings.
-	 */
 	public static function register_settings() {
 		register_setting(
 			'radio_metadata_wp_settings_group',
@@ -98,36 +123,60 @@ final class Radio_Metadata_WordPress_Plugin {
 		);
 	}
 
-	/**
-	 * Sanitize the settings form.
-	 *
-	 * @param mixed $input Submitted settings.
-	 * @return array
-	 */
 	public static function sanitize_settings( $input ) {
 		$input    = is_array( $input ) ? $input : array();
 		$existing = self::settings();
-		$slug     = isset( $input['station_slug'] ) ? sanitize_title( $input['station_slug'] ) : $existing['station_slug'];
-		$key      = isset( $input['station_key'] ) ? trim( sanitize_text_field( $input['station_key'] ) ) : $existing['station_key'];
-
-		if ( '' === $slug ) {
-			$slug = 'main';
+		$old_by_slug = array();
+		foreach ( $existing['stations'] as $old_station ) {
+			if ( ! empty( $old_station['slug'] ) ) {
+				$old_by_slug[ sanitize_title( $old_station['slug'] ) ] = $old_station;
+			}
 		}
-		if ( '' === $key ) {
-			$key = $existing['station_key'];
+
+		$stations = array();
+		$seen = array();
+		$submitted = isset( $input['stations'] ) && is_array( $input['stations'] ) ? $input['stations'] : array();
+		foreach ( $submitted as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+			$slug = isset( $row['slug'] ) ? sanitize_title( $row['slug'] ) : '';
+			$name = isset( $row['name'] ) ? sanitize_text_field( $row['name'] ) : '';
+			if ( '' === $slug || '' === $name || isset( $seen[ $slug ] ) ) {
+				continue;
+			}
+			$seen[ $slug ] = true;
+			$key = isset( $row['key'] ) ? trim( sanitize_text_field( $row['key'] ) ) : '';
+			if ( '' === $key && isset( $old_by_slug[ $slug ]['key'] ) ) {
+				$key = $old_by_slug[ $slug ]['key'];
+			}
+			if ( '' === $key ) {
+				$key = wp_generate_password( 48, false, false );
+			}
+			$stations[] = array( 'slug' => $slug, 'name' => $name, 'key' => $key );
+		}
+
+		if ( empty( $stations ) ) {
+			$stations = $existing['stations'];
+			add_settings_error( RADIO_METADATA_WP_OPTION, 'radio_metadata_no_stations', __( 'At least one station must remain configured. Existing station settings were kept.', 'radio-metadata' ), 'error' );
 		}
 
 		return array(
-			'station_slug' => $slug,
-			'station_name' => isset( $input['station_name'] ) ? sanitize_text_field( $input['station_name'] ) : $existing['station_name'],
-			'station_key'  => $key,
+			'stations'     => $stations,
 			'show_artwork' => ! empty( $input['show_artwork'] ) ? 1 : 0,
 		);
 	}
 
-	/**
-	 * Register the authenticated metadata receiver.
-	 */
+	private static function station_by_slug( $slug ) {
+		$slug = sanitize_title( (string) $slug );
+		foreach ( self::settings()['stations'] as $station ) {
+			if ( isset( $station['slug'] ) && hash_equals( (string) $station['slug'], $slug ) ) {
+				return $station;
+			}
+		}
+		return null;
+	}
+
 	public static function register_rest_routes() {
 		register_rest_route(
 			'radio-metadata/v1',
@@ -140,24 +189,12 @@ final class Radio_Metadata_WordPress_Plugin {
 		);
 	}
 
-	/**
-	 * Receive a track update from Radio Metadata.
-	 *
-	 * Accepts application/x-www-form-urlencoded or JSON requests.
-	 *
-	 * @param WP_REST_Request $request Request.
-	 * @return WP_REST_Response|WP_Error
-	 */
 	public static function receive_track( $request ) {
-		$settings = self::settings();
-		$station  = sanitize_title( (string) $request->get_param( 'station' ) );
-		$key      = (string) $request->get_param( 'stationkey' );
-
-		if ( empty( $settings['station_key'] ) || ! hash_equals( (string) $settings['station_key'], $key ) ) {
-			return new WP_Error( 'radio_metadata_unauthorized', __( 'Invalid station credentials.', 'radio-metadata' ), array( 'status' => 403 ) );
-		}
-		if ( ! hash_equals( (string) $settings['station_slug'], $station ) ) {
-			return new WP_Error( 'radio_metadata_station_mismatch', __( 'The station identifier is not configured on this site.', 'radio-metadata' ), array( 'status' => 403 ) );
+		$station_slug = sanitize_title( (string) $request->get_param( 'station' ) );
+		$station = self::station_by_slug( $station_slug );
+		$key = (string) $request->get_param( 'stationkey' );
+		if ( ! $station || empty( $station['key'] ) || ! hash_equals( (string) $station['key'], $key ) ) {
+			return new WP_Error( 'radio_metadata_unauthorized', __( 'Invalid station identifier or credentials.', 'radio-metadata' ), array( 'status' => 403 ) );
 		}
 
 		$title    = isset( $request['title'] ) ? sanitize_text_field( $request['title'] ) : '';
@@ -174,80 +211,56 @@ final class Radio_Metadata_WordPress_Plugin {
 		if ( $duration < 1 || $duration > DAY_IN_SECONDS ) {
 			return new WP_Error( 'radio_metadata_invalid_duration', __( 'Track duration must be between 1 and 86400 seconds.', 'radio-metadata' ), array( 'status' => 400 ) );
 		}
-
-		$timezone = wp_timezone();
-		$played   = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $start, $timezone );
-		$errors   = DateTimeImmutable::getLastErrors();
+		$played = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $start, wp_timezone() );
+		$errors = DateTimeImmutable::getLastErrors();
 		if ( false === $played || ( is_array( $errors ) && ( $errors['warning_count'] || $errors['error_count'] ) ) ) {
 			return new WP_Error( 'radio_metadata_invalid_starttime', __( 'Start time must use YYYY-MM-DD HH:MM:SS in the WordPress site timezone.', 'radio-metadata' ), array( 'status' => 400 ) );
 		}
 
 		$track = array(
-			'station'    => $station,
-			'title'      => $title,
-			'artist'     => $artist,
-			'album'      => $album,
-			'artwork'    => $artwork,
-			'playoutid'  => $playout,
-			'duration'   => $duration,
-			'starttime'  => $played->format( DATE_ATOM ),
-			'received'   => time(),
+			'station'   => $station_slug,
+			'title'     => $title,
+			'artist'    => $artist,
+			'album'     => $album,
+			'artwork'   => $artwork,
+			'playoutid' => $playout,
+			'duration'  => $duration,
+			'starttime' => $played->format( DATE_ATOM ),
+			'received'  => time(),
 		);
-
-		set_transient( RADIO_METADATA_WP_TRACK_PREFIX . $station, $track, 7 * DAY_IN_SECONDS );
+		set_transient( RADIO_METADATA_WP_TRACK_PREFIX . $station_slug, $track, 7 * DAY_IN_SECONDS );
 
 		return new WP_REST_Response(
-			array(
-				'success'  => true,
-				'message'  => 'Now-playing metadata updated.',
-				'station'  => $station,
-				'received' => $track['received'],
-			),
+			array( 'success' => true, 'message' => 'Now-playing metadata updated.', 'station' => $station_slug, 'received' => $track['received'] ),
 			200
 		);
 	}
 
-	/**
-	 * Retrieve the current station track.
-	 *
-	 * @return array
-	 */
-	private static function current_track() {
-		$settings = self::settings();
-		$track    = get_transient( RADIO_METADATA_WP_TRACK_PREFIX . $settings['station_slug'] );
+	private static function current_track( $station_slug = 'main' ) {
+		$station = self::station_by_slug( $station_slug );
+		if ( ! $station ) {
+			return array();
+		}
+		$track = get_transient( RADIO_METADATA_WP_TRACK_PREFIX . $station['slug'] );
 		return is_array( $track ) ? $track : array();
 	}
 
-	/**
-	 * Render the complete now-playing component.
-	 *
-	 * @param array $attributes Shortcode attributes.
-	 * @return string
-	 */
 	public static function render_now_playing( $attributes ) {
 		$attributes = shortcode_atts(
-			array(
-				'class'         => '',
-				'show_artwork'  => '',
-				'show_album'    => 'yes',
-				'show_updated'  => 'no',
-			),
+			array( 'station' => 'main', 'class' => '', 'show_artwork' => '', 'show_album' => 'yes', 'show_updated' => 'no' ),
 			$attributes,
 			'radio_metadata_now_playing'
 		);
-
-		$track = self::current_track();
+		$track = self::current_track( $attributes['station'] );
 		if ( empty( $track['title'] ) ) {
-			return '<div class="radio-metadata-now-playing radio-metadata-empty">' . esc_html__( 'No track information is available right now.', 'radio-metadata' ) . '</div>';
+			return '<div class="radio-metadata-now-playing radio-metadata-empty">' . esc_html__( 'No track information is available for this station right now.', 'radio-metadata' ) . '</div>';
 		}
-
-		$settings     = self::settings();
+		$settings = self::settings();
 		$show_artwork = '' === $attributes['show_artwork'] ? ! empty( $settings['show_artwork'] ) : 'yes' === strtolower( $attributes['show_artwork'] );
-		$classes      = 'radio-metadata-now-playing';
+		$classes = 'radio-metadata-now-playing';
 		if ( $attributes['class'] ) {
 			$classes .= ' ' . sanitize_html_class( $attributes['class'] );
 		}
-
 		ob_start();
 		?>
 		<div class="<?php echo esc_attr( $classes ); ?>">
@@ -255,33 +268,20 @@ final class Radio_Metadata_WordPress_Plugin {
 				<div class="radio-metadata-artwork"><img src="<?php echo esc_url( $track['artwork'] ); ?>" alt="<?php echo esc_attr( $track['title'] ); ?>" loading="lazy" /></div>
 			<?php endif; ?>
 			<div class="radio-metadata-details">
-				<div class="radio-metadata-label"><?php esc_html_e( 'Now Playing', 'radio-metadata' ); ?></div>
+				<div class="radio-metadata-label"><?php esc_html_e( 'Now Playing', 'radio-metadata' ); ?> — <?php echo esc_html( $attributes['station'] ); ?></div>
 				<div class="radio-metadata-title"><?php echo esc_html( $track['title'] ); ?></div>
-				<?php if ( ! empty( $track['artist'] ) ) : ?>
-					<div class="radio-metadata-artist"><?php echo esc_html( $track['artist'] ); ?></div>
-				<?php endif; ?>
-				<?php if ( 'yes' === strtolower( $attributes['show_album'] ) && ! empty( $track['album'] ) ) : ?>
-					<div class="radio-metadata-album"><?php echo esc_html( $track['album'] ); ?></div>
-				<?php endif; ?>
-				<?php if ( 'yes' === strtolower( $attributes['show_updated'] ) ) : ?>
-					<div class="radio-metadata-updated"><?php echo esc_html( sprintf( __( 'Updated %s', 'radio-metadata' ), human_time_diff( (int) $track['received'], time() ) . ' ' . __( 'ago', 'radio-metadata' ) ) ); ?></div>
-				<?php endif; ?>
+				<?php if ( ! empty( $track['artist'] ) ) : ?><div class="radio-metadata-artist"><?php echo esc_html( $track['artist'] ); ?></div><?php endif; ?>
+				<?php if ( 'yes' === strtolower( $attributes['show_album'] ) && ! empty( $track['album'] ) ) : ?><div class="radio-metadata-album"><?php echo esc_html( $track['album'] ); ?></div><?php endif; ?>
+				<?php if ( 'yes' === strtolower( $attributes['show_updated'] ) ) : ?><div class="radio-metadata-updated"><?php echo esc_html( sprintf( __( 'Updated %s', 'radio-metadata' ), human_time_diff( (int) $track['received'], time() ) . ' ' . __( 'ago', 'radio-metadata' ) ) ); ?></div><?php endif; ?>
 			</div>
 		</div>
 		<?php
 		return self::component_styles() . ob_get_clean();
 	}
 
-	/**
-	 * Render one metadata field shortcode.
-	 *
-	 * @param array $attributes Shortcode attributes.
-	 * @param string $content Shortcode content.
-	 * @param string $tag Shortcode tag.
-	 * @return string
-	 */
 	public static function render_field_shortcode( $attributes, $content = '', $tag = '' ) {
-		$track = self::current_track();
+		$attributes = shortcode_atts( array( 'station' => 'main' ), $attributes, $tag );
+		$track = self::current_track( $attributes['station'] );
 		$field = str_replace( 'radio_metadata_', '', (string) $tag );
 		if ( ! in_array( $field, array( 'artist', 'title', 'album' ), true ) || empty( $track[ $field ] ) ) {
 			return '';
@@ -289,11 +289,6 @@ final class Radio_Metadata_WordPress_Plugin {
 		return '<span class="radio-metadata-' . esc_attr( $field ) . '">' . esc_html( $track[ $field ] ) . '</span>';
 	}
 
-	/**
-	 * Minimal responsive styles, loaded only when a shortcode is rendered.
-	 *
-	 * @return string
-	 */
 	private static function component_styles() {
 		static $printed = false;
 		if ( $printed ) {
@@ -303,51 +298,49 @@ final class Radio_Metadata_WordPress_Plugin {
 		return '<style>.radio-metadata-now-playing{display:flex;align-items:center;gap:16px;max-width:100%;padding:14px;border:1px solid #ddd;border-radius:10px;box-sizing:border-box}.radio-metadata-artwork{flex:0 0 96px}.radio-metadata-artwork img{display:block;width:96px;height:96px;object-fit:cover;border-radius:6px}.radio-metadata-details{min-width:0}.radio-metadata-label{font-size:.75em;font-weight:700;letter-spacing:.06em;text-transform:uppercase;opacity:.7}.radio-metadata-title{font-size:1.1em;font-weight:700;overflow-wrap:anywhere}.radio-metadata-artist,.radio-metadata-album,.radio-metadata-updated{font-size:.95em;opacity:.8}.radio-metadata-empty{padding:12px;border:1px solid #ddd;border-radius:8px}@media(max-width:480px){.radio-metadata-now-playing{gap:10px}.radio-metadata-artwork{flex-basis:72px}.radio-metadata-artwork img{width:72px;height:72px}}</style>';
 	}
 
-	/**
-	 * Render the admin settings page.
-	 */
 	public static function render_settings_page() {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
-		$settings  = self::settings();
-		$endpoint  = rest_url( 'radio-metadata/v1/trackinput' );
-		$option    = RADIO_METADATA_WP_OPTION;
+		$settings = self::settings();
+		$endpoint = rest_url( 'radio-metadata/v1/trackinput' );
+		$option = RADIO_METADATA_WP_OPTION;
 		?>
 		<div class="wrap">
 			<h1><?php esc_html_e( 'Radio Metadata', 'radio-metadata' ); ?></h1>
-			<p><?php esc_html_e( 'Connect the Radio Metadata application to this WordPress site and display your current track.', 'radio-metadata' ); ?></p>
-			<h2><?php esc_html_e( 'Connection details', 'radio-metadata' ); ?></h2>
-			<table class="form-table" role="presentation">
-				<tr><th scope="row"><?php esc_html_e( 'Receiver endpoint', 'radio-metadata' ); ?></th><td><code><?php echo esc_html( $endpoint ); ?></code><p class="description"><?php esc_html_e( 'Use this URL in the Radio Metadata WordPress output profile.', 'radio-metadata' ); ?></p></td></tr>
-			</table>
+			<p><?php esc_html_e( 'Configure a separate connection key for each station service. Use the matching station identifier and key in each Radio Metadata output profile.', 'radio-metadata' ); ?></p>
+			<h2><?php esc_html_e( 'Receiver endpoint', 'radio-metadata' ); ?></h2>
+			<p><code><?php echo esc_html( $endpoint ); ?></code></p>
 			<form method="post" action="options.php">
 				<?php settings_fields( 'radio_metadata_wp_settings_group' ); ?>
-				<table class="form-table" role="presentation">
-					<tr>
-						<th scope="row"><label for="radio-metadata-station-name"><?php esc_html_e( 'Station name', 'radio-metadata' ); ?></label></th>
-						<td><input id="radio-metadata-station-name" class="regular-text" name="<?php echo esc_attr( $option ); ?>[station_name]" type="text" value="<?php echo esc_attr( $settings['station_name'] ); ?>" /></td>
-					</tr>
-					<tr>
-						<th scope="row"><label for="radio-metadata-station-slug"><?php esc_html_e( 'Station identifier', 'radio-metadata' ); ?></label></th>
-						<td><input id="radio-metadata-station-slug" class="regular-text" name="<?php echo esc_attr( $option ); ?>[station_slug]" type="text" value="<?php echo esc_attr( $settings['station_slug'] ); ?>" /><p class="description"><?php esc_html_e( 'Must match the Station field in the Radio Metadata output profile (for example: main).', 'radio-metadata' ); ?></p></td>
-					</tr>
-					<tr>
-						<th scope="row"><label for="radio-metadata-station-key"><?php esc_html_e( 'Station key', 'radio-metadata' ); ?></label></th>
-						<td><input id="radio-metadata-station-key" class="large-text code" name="<?php echo esc_attr( $option ); ?>[station_key]" type="password" value="<?php echo esc_attr( $settings['station_key'] ); ?>" autocomplete="new-password" /><p class="description"><?php esc_html_e( 'Copy this key into the Station Key field in Radio Metadata. Keep it private. Saving this field empty preserves the current key.', 'radio-metadata' ); ?></p></td>
-					</tr>
-					<tr>
-						<th scope="row"><?php esc_html_e( 'Artwork', 'radio-metadata' ); ?></th>
-						<td><label><input name="<?php echo esc_attr( $option ); ?>[show_artwork]" type="checkbox" value="1" <?php checked( ! empty( $settings['show_artwork'] ) ); ?> /> <?php esc_html_e( 'Show artwork when the sender provides an artwork URL', 'radio-metadata' ); ?></label></td>
-					</tr>
+				<h2><?php esc_html_e( 'Station connections', 'radio-metadata' ); ?></h2>
+				<p><?php esc_html_e( 'Each station has its own identifier and secret key. Leave an existing key blank to keep it unchanged. Add another row for additional stations; mark Remove to delete a connection.', 'radio-metadata' ); ?></p>
+				<table class="widefat striped" style="max-width:1100px">
+					<thead><tr><th><?php esc_html_e( 'Station name', 'radio-metadata' ); ?></th><th><?php esc_html_e( 'Station identifier', 'radio-metadata' ); ?></th><th><?php esc_html_e( 'Station key', 'radio-metadata' ); ?></th><th><?php esc_html_e( 'Remove', 'radio-metadata' ); ?></th></tr></thead>
+					<tbody>
+					<?php foreach ( $settings['stations'] as $index => $station ) : ?>
+						<tr>
+							<td><input class="regular-text" name="<?php echo esc_attr( $option ); ?>[stations][<?php echo esc_attr( $index ); ?>][name]" type="text" value="<?php echo esc_attr( $station['name'] ); ?>" /></td>
+							<td><input class="regular-text code" name="<?php echo esc_attr( $option ); ?>[stations][<?php echo esc_attr( $index ); ?>][slug]" type="text" value="<?php echo esc_attr( $station['slug'] ); ?>" /></td>
+							<td><input class="large-text code" name="<?php echo esc_attr( $option ); ?>[stations][<?php echo esc_attr( $index ); ?>][key]" type="password" value="" autocomplete="new-password" placeholder="<?php esc_attr_e( 'Saved key — leave blank to keep', 'radio-metadata' ); ?>" /></td>
+							<td><label><input type="checkbox" name="<?php echo esc_attr( $option ); ?>[stations][<?php echo esc_attr( $index ); ?>][remove]" value="1" /> <?php esc_html_e( 'Remove', 'radio-metadata' ); ?></label></td>
+						</tr>
+					<?php endforeach; ?>
+						<tr>
+							<td><input class="regular-text" name="<?php echo esc_attr( $option ); ?>[stations][new][name]" type="text" value="" placeholder="<?php esc_attr_e( 'New station name', 'radio-metadata' ); ?>" /></td>
+							<td><input class="regular-text code" name="<?php echo esc_attr( $option ); ?>[stations][new][slug]" type="text" value="" placeholder="<?php esc_attr_e( 'example: hd5', 'radio-metadata' ); ?>" /></td>
+							<td><em><?php esc_html_e( 'A secure key is generated automatically.', 'radio-metadata' ); ?></em></td><td>—</td>
+						</tr>
+					</tbody>
 				</table>
+				<h2><?php esc_html_e( 'Display options', 'radio-metadata' ); ?></h2>
+				<p><label><input name="<?php echo esc_attr( $option ); ?>[show_artwork]" type="checkbox" value="1" <?php checked( ! empty( $settings['show_artwork'] ) ); ?> /> <?php esc_html_e( 'Show artwork when the sender provides an artwork URL', 'radio-metadata' ); ?></label></p>
 				<?php submit_button(); ?>
 			</form>
 			<hr />
 			<h2><?php esc_html_e( 'Shortcodes', 'radio-metadata' ); ?></h2>
-			<p><code>[radio_metadata_now_playing]</code> — <?php esc_html_e( 'Displays the now-playing panel.', 'radio-metadata' ); ?></p>
-			<p><code>[radio_metadata_now_playing show_artwork="no" show_album="no" show_updated="yes"]</code></p>
-			<p><code>[radio_metadata_artist]</code>, <code>[radio_metadata_title]</code>, <code>[radio_metadata_album]</code> — <?php esc_html_e( 'Display individual metadata fields.', 'radio-metadata' ); ?></p>
+			<p><code>[radio_metadata_now_playing station="main"]</code> — <?php esc_html_e( 'Displays a station now-playing panel. Change the station value to hd2, hd3, or hd4.', 'radio-metadata' ); ?></p>
+			<p><code>[radio_metadata_artist station="hd2"]</code>, <code>[radio_metadata_title station="hd3"]</code>, <code>[radio_metadata_album station="hd4"]</code></p>
 		</div>
 		<?php
 	}
