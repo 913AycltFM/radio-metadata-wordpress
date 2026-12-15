@@ -3,18 +3,19 @@
 **Radio Metadata** is a WordPress plugin by 91.3 Ayclt FM. It receives now-playing updates from the Radio Metadata application and makes the current track available through WordPress shortcodes.
 
 Repository: https://github.com/913AycltFM/radio-metadata-wordpress  
-Plugin version: 0.1.0  
+Plugin version: 0.2.0  
 License: GPL-2.0-or-later
 
-## Features in 0.1.0
+## Features in 0.2.0
 
 - Authenticated WordPress REST API receiver.
-- Per-site station identifier and shared station key.
-- Receives the form-encoded fields sent by the Radio Metadata `wordpress_plugin` output profile: `station`, `stationkey`, `title`, `artist`, `playoutid`, `duration`, and `starttime`.
-- Optional album and artwork fields for senders that provide them.
-- Stores the latest track for display without requiring a public metadata endpoint.
+- Multiple station connections, each with its own identifier and high-entropy shared key.
+- Main, HD2, HD3, and HD4 station connections are created by default.
+- Per-station now-playing storage, so updates from one service do not overwrite another service's track.
+- Supports the form-encoded fields sent by the Radio Metadata `wordpress_plugin` output profile: `station`, `stationkey`, `title`, `artist`, `playoutid`, `duration`, and `starttime`.
+- Optional album and artwork fields for compatible senders.
 - Responsive now-playing shortcode and individual artist, title, and album shortcodes.
-- WordPress capability checks, input sanitization, escaped output, and constant-time key comparison.
+- Input sanitization, escaped output, capability checks, and constant-time key comparison.
 
 ## Requirements
 
@@ -29,25 +30,25 @@ License: GPL-2.0-or-later
 3. Upload the ZIP and activate **Radio Metadata**.
 4. Open **Settings → Radio Metadata**.
 5. Copy the displayed **Receiver endpoint**.
-6. Set a station name and station identifier. The identifier must match the Station field configured in the Radio Metadata application's WordPress output.
-7. Copy the generated **Station key**. Treat it like a password.
+6. Review the station names and identifiers. Main, HD2, HD3, and HD4 are preconfigured; you can add, rename, or remove station rows.
+7. Copy each station's key into the matching Radio Metadata output profile. Keys are masked in the settings screen; leave a key field blank to keep its current value.
 
-The plugin creates a random station key during activation. If the key is lost, replace it in the settings page with a new high-entropy value and update the sender to match.
+The plugin generates a separate random key for every station connection. To rotate a key, enter a new high-entropy value in that station's key field and update the matching sender profile at the same time. Keep keys private.
 
 ## Configure the Radio Metadata application
 
-Create a General Output Systems destination using the **MetaRadio WordPress Plugin / WordPress** profile (profile ID: `wordpress_plugin`) and configure:
+Create one General Output Systems destination for each station service, using the **MetaRadio WordPress Plugin / WordPress** profile (profile ID: `wordpress_plugin`). For each destination, configure:
 
 | Field | Value |
 | --- | --- |
 | URL / Endpoint | Receiver endpoint shown under **Settings → Radio Metadata** |
-| Station | Same station identifier configured in the plugin |
-| Station Key | Station key shown in the plugin settings |
+| Station | The matching station identifier (for example, `main`, `hd2`, `hd3`, or `hd4`) |
+| Station Key | The key shown for that station in WordPress |
 | Timezone | The WordPress site's timezone (for example, `America/Chicago`) |
 
-The current Radio Metadata sender posts URL-encoded form data. The plugin accepts that format and validates the station credentials, title, duration, and local start time before saving the latest track.
+The current Radio Metadata sender posts URL-encoded form data. The plugin accepts that format and validates station credentials, title, duration, and local start time before saving the latest track for that station.
 
-**Important:** The station identifier and key must match exactly. Do not publish the key in a page, shortcode, public repository, or support request.
+**Important:** Each station identifier and key must match exactly. Do not publish keys in a page, shortcode, public repository, or support request.
 
 ## Shortcodes
 
@@ -55,9 +56,16 @@ Add these shortcodes to a page, post, widget, or supported page-builder shortcod
 
 ### Full now-playing panel
 
+Use the `station` attribute to select which station to display:
+
 ```text
-[radio_metadata_now_playing]
+[radio_metadata_now_playing station="main"]
+[radio_metadata_now_playing station="hd2"]
+[radio_metadata_now_playing station="hd3"]
+[radio_metadata_now_playing station="hd4"]
 ```
+
+If `station` is omitted, the shortcode uses `main`.
 
 Attributes:
 
@@ -69,18 +77,20 @@ Attributes:
 Example:
 
 ```text
-[radio_metadata_now_playing show_artwork="no" show_album="no" show_updated="yes"]
+[radio_metadata_now_playing station="hd2" show_artwork="no" show_album="no" show_updated="yes"]
 ```
 
 ### Individual fields
 
+Individual field shortcodes accept the same `station` attribute:
+
 ```text
-[radio_metadata_artist]
-[radio_metadata_title]
-[radio_metadata_album]
+[radio_metadata_artist station="main"]
+[radio_metadata_title station="hd2"]
+[radio_metadata_album station="hd3"]
 ```
 
-Individual field shortcodes return an empty string until the corresponding metadata is available.
+They return an empty string until the selected station has the corresponding metadata.
 
 ## REST receiver
 
@@ -105,23 +115,24 @@ Optional fields:
 - `artwork` (HTTP or HTTPS image URL)
 - `playoutid`
 
-A successful request returns HTTP 200 with a JSON success response. Invalid credentials return HTTP 403; invalid metadata returns HTTP 400.
+A successful request returns HTTP 200 with a JSON success response. Invalid station credentials return HTTP 403; invalid metadata returns HTTP 400.
 
 ## Security and privacy
 
-- The receiver is publicly routable but rejects requests without the configured station key.
-- Use HTTPS to protect the shared key in transit.
-- The plugin does not expose a public REST route for reading the stored track.
-- The latest track is stored in a WordPress transient and automatically expires after seven days without an update.
+- The receiver is publicly routable but rejects requests unless the station identifier and key match a configured station.
+- Every station has an independent shared key.
+- Use HTTPS to protect shared keys in transit.
+- The plugin does not expose a public REST route for reading stored tracks.
+- Each station's latest track is stored in its own WordPress transient and expires after seven days without an update.
 - Only users with the `manage_options` capability can view or change plugin settings.
 - Track text is sanitized on receipt and escaped when displayed.
 
 ## Compatibility notes
 
-This release implements the receiver contract used by the existing Radio Metadata `wordpress_plugin` sender. The sender currently transmits title, artist, playout ID, duration, and start time. Album and artwork display are supported when those fields are supplied by a compatible sender; they are not fabricated when absent.
+This release implements the receiver contract documented for the Radio Metadata `wordpress_plugin` sender. The sender currently transmits title, artist, playout ID, duration, and start time. Album and artwork display are supported when those fields are supplied by a compatible sender; they are not fabricated when absent.
 
 This plugin is independent of the Radio Metadata application. It does not install, update, or modify that application.
 
 ## Development status
 
-Version 0.1.0 is the initial integration foundation. Validate it on a staging WordPress site and send a test update from Radio Metadata before using it on a production website.
+Version 0.2.0 adds multi-station receiver and shortcode support. PHP syntax is checked in GitHub Actions; validate the plugin on a staging WordPress site and send a test update from every configured station before production use.
