@@ -31,9 +31,9 @@ License: GPL-2.0-or-later
 4. Open **Settings → Radio Metadata**.
 5. Copy the displayed **Receiver endpoint**.
 6. Review the station names and identifiers. Main, HD2, HD3, and HD4 are preconfigured; you can add, rename, or remove station rows.
-7. Copy each station's key into the matching Radio Metadata output profile. Keys are masked in the settings screen; leave a key field blank to keep its current value.
+7. Copy each station's displayed key into the matching Radio Metadata output profile. The keys are visible only to WordPress administrators who can manage plugin settings.
 
-The plugin generates a separate random key for every station connection. To rotate a key, enter a new high-entropy value in that station's key field and update the matching sender profile at the same time. Keep keys private.
+The plugin generates a separate random key for every station connection. To rotate a key, replace the value in that station's key field with a new high-entropy value and update the matching sender profile at the same time. Keep keys private.
 
 ## Configure the Radio Metadata application
 
