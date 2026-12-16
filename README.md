@@ -3,10 +3,10 @@
 **Radio Metadata** is a WordPress plugin by 91.3 Ayclt FM. It receives now-playing updates from the Radio Metadata application and makes the current track available through WordPress shortcodes.
 
 Repository: https://github.com/913AycltFM/radio-metadata-wordpress  
-Plugin version: 0.2.1  
+Plugin version: 0.2.2  
 License: GPL-2.0-or-later
 
-## Features in 0.2.0
+## Features in 0.2.2
 
 - Authenticated WordPress REST API receiver.
 - Multiple station connections, each with its own identifier and high-entropy shared key.
@@ -15,6 +15,8 @@ License: GPL-2.0-or-later
 - Supports the form-encoded fields sent by the Radio Metadata `wordpress_plugin` output profile: `station`, `stationkey`, `title`, `artist`, `playoutid`, `duration`, and `starttime`.
 - Optional album and artwork fields for compatible senders.
 - Responsive now-playing shortcode and individual artist, title, and album shortcodes.
+- Strict form-body credential handling (credentials in query strings are rejected).
+- Strict duration and local start-time validation, field-length limits, and HTTP/HTTPS-only artwork URLs.
 - Input sanitization, escaped output, capability checks, and constant-time key comparison.
 
 ## Requirements
