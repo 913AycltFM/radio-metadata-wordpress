@@ -3,7 +3,7 @@
  * Plugin Name: Radio Metadata
  * Plugin URI: https://github.com/913AycltFM/radio-metadata-wordpress
  * Description: Receives secure now-playing updates from Radio Metadata and displays them on your WordPress site.
- * Version: 0.2.1
+ * Version: 0.2.2
  * Requires at least: 6.2
  * Requires PHP: 7.4
  * Author: 91.3 Ayclt FM
@@ -17,7 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'RADIO_METADATA_WP_VERSION', '0.2.1' );
+define( 'RADIO_METADATA_WP_VERSION', '0.2.2' );
 define( 'RADIO_METADATA_WP_OPTION', 'radio_metadata_wp_settings' );
 define( 'RADIO_METADATA_WP_TRACK_PREFIX', 'radio_metadata_wp_track_' );
 define( 'RADIO_METADATA_WP_SCHEMA_OPTION', 'radio_metadata_wp_schema' );
@@ -178,31 +178,59 @@ final class Radio_Metadata_WordPress_Plugin {
 	}
 
 	public static function receive_track( $request ) {
-		$station_slug = sanitize_title( (string) $request->get_param( 'station' ) );
-		$station = self::station_by_slug( $station_slug );
-		$key = (string) $request->get_param( 'stationkey' );
-		if ( ! $station || empty( $station['key'] ) || ! hash_equals( (string) $station['key'], $key ) ) {
+		// Credentials are accepted only in the POST body, never in query strings.
+		$params = $request->get_body_params();
+		$params = is_array( $params ) ? $params : array();
+
+		$station_value = isset( $params['station'] ) && is_string( $params['station'] ) ? $params['station'] : '';
+		$station_slug  = sanitize_title( $station_value );
+		$station       = self::station_by_slug( $station_slug );
+		$key           = isset( $params['stationkey'] ) && is_string( $params['stationkey'] ) ? $params['stationkey'] : '';
+		if ( ! $station || empty( $station['key'] ) || '' === $key || ! hash_equals( (string) $station['key'], $key ) ) {
 			return new WP_Error( 'radio_metadata_unauthorized', __( 'Invalid station identifier or credentials.', 'radio-metadata' ), array( 'status' => 403 ) );
 		}
 
-		$title    = isset( $request['title'] ) ? sanitize_text_field( $request['title'] ) : '';
-		$artist   = isset( $request['artist'] ) ? sanitize_text_field( $request['artist'] ) : '';
-		$album    = isset( $request['album'] ) ? sanitize_text_field( $request['album'] ) : '';
-		$playout  = isset( $request['playoutid'] ) ? sanitize_text_field( $request['playoutid'] ) : '';
-		$duration = isset( $request['duration'] ) ? absint( $request['duration'] ) : 0;
-		$start    = isset( $request['starttime'] ) ? sanitize_text_field( $request['starttime'] ) : '';
-		$artwork  = isset( $request['artwork'] ) ? esc_url_raw( $request['artwork'] ) : '';
+		$title_value = isset( $params['title'] ) && is_string( $params['title'] ) ? $params['title'] : '';
+		$artist_value = isset( $params['artist'] ) && is_string( $params['artist'] ) ? $params['artist'] : '';
+		$album_value = isset( $params['album'] ) && is_string( $params['album'] ) ? $params['album'] : '';
+		$playout_value = isset( $params['playoutid'] ) && is_string( $params['playoutid'] ) ? $params['playoutid'] : '';
+		$artwork_value = isset( $params['artwork'] ) && is_string( $params['artwork'] ) ? $params['artwork'] : '';
+		$title   = sanitize_text_field( $title_value );
+		$artist  = sanitize_text_field( $artist_value );
+		$album   = sanitize_text_field( $album_value );
+		$playout = sanitize_text_field( $playout_value );
+		$artwork = '' === $artwork_value ? '' : esc_url_raw( $artwork_value );
 
 		if ( '' === $title ) {
 			return new WP_Error( 'radio_metadata_missing_title', __( 'A track title is required.', 'radio-metadata' ), array( 'status' => 400 ) );
 		}
+		if ( strlen( $title ) > 255 || strlen( $artist ) > 255 || strlen( $album ) > 255 || strlen( $playout ) > 191 ) {
+			return new WP_Error( 'radio_metadata_field_too_long', __( 'Track text fields exceed the allowed length.', 'radio-metadata' ), array( 'status' => 400 ) );
+		}
+		if ( '' !== $artwork ) {
+			$artwork_parts = wp_parse_url( $artwork );
+			if ( ! is_array( $artwork_parts ) || empty( $artwork_parts['host'] ) || empty( $artwork_parts['scheme'] ) || ! in_array( strtolower( $artwork_parts['scheme'] ), array( 'http', 'https' ), true ) || strlen( $artwork ) > 2048 ) {
+				return new WP_Error( 'radio_metadata_invalid_artwork', __( 'Artwork must be a valid HTTP or HTTPS image URL.', 'radio-metadata' ), array( 'status' => 400 ) );
+			}
+		}
+
+		$duration_value = isset( $params['duration'] ) && is_scalar( $params['duration'] ) ? (string) $params['duration'] : '';
+		if ( ! preg_match( '/^[0-9]+$/D', $duration_value ) ) {
+			return new WP_Error( 'radio_metadata_invalid_duration', __( 'Track duration must be a whole number between 1 and 86400 seconds.', 'radio-metadata' ), array( 'status' => 400 ) );
+		}
+		$duration = (int) $duration_value;
 		if ( $duration < 1 || $duration > DAY_IN_SECONDS ) {
 			return new WP_Error( 'radio_metadata_invalid_duration', __( 'Track duration must be between 1 and 86400 seconds.', 'radio-metadata' ), array( 'status' => 400 ) );
+		}
+
+		$start = isset( $params['starttime'] ) && is_string( $params['starttime'] ) ? trim( $params['starttime'] ) : '';
+		if ( ! preg_match( '/^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}$/D', $start ) ) {
+			return new WP_Error( 'radio_metadata_invalid_starttime', __( 'Start time must use YYYY-MM-DD HH:MM:SS in the WordPress site timezone.', 'radio-metadata' ), array( 'status' => 400 ) );
 		}
 		$played = DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', $start, wp_timezone() );
 		$errors = DateTimeImmutable::getLastErrors();
 		if ( false === $played || ( is_array( $errors ) && ( $errors['warning_count'] || $errors['error_count'] ) ) ) {
-			return new WP_Error( 'radio_metadata_invalid_starttime', __( 'Start time must use YYYY-MM-DD HH:MM:SS in the WordPress site timezone.', 'radio-metadata' ), array( 'status' => 400 ) );
+			return new WP_Error( 'radio_metadata_invalid_starttime', __( 'Start time must be a real date and time in the WordPress site timezone.', 'radio-metadata' ), array( 'status' => 400 ) );
 		}
 
 		$track = array(
